@@ -1,0 +1,448 @@
+```html
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>臺南 3D 狂飆</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #05070f;
+      font-family: 'Noto Sans TC', sans-serif;
+    }
+    #gameCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .tw-btn {
+      transition: transform 0.1s ease, box-shadow 0.1s ease, background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .tw-btn:active {
+      transform: translateY(2px) scale(0.97);
+    }
+    .touch-pad {
+      background: rgba(15, 23, 42, 0.65);
+      border: 2px solid rgba(255, 255, 255, 0.45);
+      backdrop-filter: blur(6px);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 16px;
+      font-weight: 900;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+    }
+    .touch-pad:active,
+    .touch-pad.active {
+      background: rgba(250, 204, 21, 0.92);
+      color: #0f172a;
+      border-color: #ffffff;
+      transform: scale(0.94);
+    }
+    @keyframes camFlash {
+      0% { opacity: 0.9; }
+      100% { opacity: 0; }
+    }
+    .flash-now {
+      animation: camFlash 0.45s ease-out forwards;
+    }
+    .sign-border {
+      box-shadow: 0 0 28px rgba(239, 68, 68, 0.35), inset 0 0 0 2px rgba(250, 204, 21, 0.85);
+    }
+  </style>
+</head>
+<body class="relative w-full h-full overflow-hidden bg-slate-950">
+
+  <!-- 3D 渲染畫布 -->
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- 測速照相閃光遮罩 -->
+  <div id="flashOverlay" class="pointer-events-none fixed inset-0 bg-white opacity-0 z-30"></div>
+
+  <!-- 遊戲中精簡 HUD -->
+  <div id="hud" class="hidden fixed top-0 left-0 right-0 z-20 p-2 sm:p-3 flex items-start justify-between gap-2 pointer-events-none">
+    <!-- 左側：分數、距離、時速、生命值與罰單 -->
+    <div class="flex flex-col gap-1.5 min-w-0">
+      <div class="bg-slate-950/75 backdrop-blur-md border border-yellow-400/70 rounded-2xl px-2.5 py-1 sm:px-3 sm:py-1.5 text-white shadow-xl flex items-center gap-2 sm:gap-3 whitespace-nowrap">
+        <div class="flex flex-col items-start whitespace-nowrap">
+          <div class="text-[9px] sm:text-[10px] text-yellow-300 font-bold leading-none whitespace-nowrap">分數</div>
+          <div id="uiScore" class="text-sm sm:text-xl font-black tabular-nums leading-tight whitespace-nowrap">0</div>
+        </div>
+        <div class="w-px h-5 sm:h-6 bg-white/20 shrink-0"></div>
+        <div class="flex flex-col items-start whitespace-nowrap">
+          <div class="text-[9px] sm:text-[10px] text-emerald-300 font-bold leading-none whitespace-nowrap">距離</div>
+          <div id="uiDist" class="text-[11px] sm:text-sm font-black tabular-nums leading-tight whitespace-nowrap">0 m</div>
+        </div>
+        <div class="w-px h-5 sm:h-6 bg-white/20 shrink-0"></div>
+        <div class="flex flex-col items-start whitespace-nowrap">
+          <div class="text-[9px] sm:text-[10px] text-sky-300 font-bold leading-none whitespace-nowrap">時速</div>
+          <div id="uiSpeed" class="text-[11px] sm:text-sm font-black tabular-nums leading-tight whitespace-nowrap">0 km/h</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5 whitespace-nowrap">
+        <div id="uiHearts" class="bg-slate-950/75 backdrop-blur-md border border-rose-400/60 rounded-xl px-2 py-0.5 text-xs sm:text-sm shadow whitespace-nowrap">
+          ❤️❤️❤️
+        </div>
+        <div id="uiTicketsWrap" class="hidden bg-red-600/90 border border-white/60 text-white rounded-xl px-2 py-0.5 text-[10px] sm:text-[11px] font-black shadow whitespace-nowrap">
+          罰單 <span id="uiTickets">0</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 中間：紅綠燈倒數指示 -->
+    <div class="bg-slate-950/80 backdrop-blur-md border border-slate-500/80 rounded-2xl px-2 py-1 sm:px-2.5 sm:py-1.5 shadow-xl flex items-center gap-1.5 sm:gap-2 shrink-0 whitespace-nowrap">
+      <div class="flex items-center gap-1 bg-black/70 px-1.5 sm:px-2 py-1 rounded-xl border border-slate-700">
+        <span id="tlRed" class="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-red-950 transition-all"></span>
+        <span id="tlYellow" class="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-yellow-950 transition-all"></span>
+        <span id="tlGreen" class="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399] transition-all"></span>
+      </div>
+      <div class="text-center min-w-[26px] sm:min-w-[30px] whitespace-nowrap">
+        <div id="uiLightLabel" class="text-[9px] sm:text-[10px] font-black text-emerald-400 leading-none whitespace-nowrap">綠燈</div>
+        <div id="uiLightTimer" class="text-xs sm:text-base font-black tabular-nums leading-tight text-white whitespace-nowrap">7</div>
+      </div>
+    </div>
+
+    <!-- 右側：音效按鈕 -->
+    <div class="flex items-center gap-1 pointer-events-auto shrink-0">
+      <button id="muteBtn" type="button" class="tw-btn bg-slate-950/80 backdrop-blur-md border border-slate-500 text-white rounded-xl px-2 py-1.5 text-xs font-bold shadow cursor-pointer" title="音效開關">
+        🔊
+      </button>
+    </div>
+  </div>
+
+  <!-- 遊戲中動態訊息提示 -->
+  <div id="toast" class="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-20 opacity-0 transition-opacity duration-200">
+    <div id="toastText" class="bg-slate-950/90 border border-yellow-400 text-yellow-300 font-black text-sm sm:text-base px-4 py-1.5 rounded-full shadow-2xl whitespace-nowrap">
+      出發！
+    </div>
+  </div>
+
+  <!-- 行動裝置觸控按鈕 -->
+  <div id="touchUI" class="hidden fixed bottom-5 left-0 right-0 z-20 px-4 flex items-end justify-between pointer-events-none">
+    <div class="flex items-center gap-3 pointer-events-auto">
+      <button id="btnLeft" type="button" class="touch-pad w-16 h-16 text-2xl">◀</button>
+      <button id="btnRight" type="button" class="touch-pad w-16 h-16 text-2xl">▶</button>
+    </div>
+    <div class="flex items-center gap-2.5 pointer-events-auto">
+      <button id="btnHorn" type="button" class="touch-pad w-14 h-14 text-xl bg-amber-500/85 border-yellow-200 text-slate-950">📢</button>
+      <div class="flex flex-col gap-2">
+        <button id="btnUp" type="button" class="touch-pad w-16 h-14 text-xl bg-emerald-600/80 border-emerald-200">▲</button>
+        <button id="btnDown" type="button" class="touch-pad w-16 h-12 text-lg bg-rose-600/80 border-rose-200">▼</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 開始畫面 -->
+  <div id="startScreen" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+    <div class="w-full max-w-md bg-gradient-to-b from-slate-900/95 to-slate-950/95 rounded-3xl p-5 sm:p-6 text-white sign-border">
+      <div class="flex items-center justify-between mb-3">
+        <span class="bg-red-600 text-white text-xs font-black px-2.5 py-1 rounded-sm tracking-widest border border-white/60">
+          府城夜衝
+        </span>
+        <span class="text-xs font-bold text-yellow-300">最高紀錄：<span id="startHigh">0</span></span>
+      </div>
+
+      <div class="text-center mb-5">
+        <h1 class="text-3xl sm:text-4xl font-black tracking-wider text-white drop-shadow-[0_3px_0_#dc2626]">
+          臺南 <span class="text-yellow-400">3D</span> 狂飆
+        </h1>
+        <p class="text-slate-300 text-xs sm:text-sm mt-1.5">
+          高畫質夜景 ・ 赤崁樓 ・ 大臺南公車 ・ 實體碰撞箱
+        </p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3 mb-5">
+        <button id="pickScooter" type="button" class="tw-btn rounded-2xl p-3 border-2 border-yellow-400 bg-yellow-400/15 text-center cursor-pointer">
+          <div class="text-3xl mb-1">🛵</div>
+          <div class="font-black text-base text-yellow-300">台灣速克達</div>
+          <div class="text-[11px] text-slate-300 mt-0.5 leading-snug">壓車靈活過彎<br />停等區加分最高</div>
+        </button>
+        <button id="pickTaxi" type="button" class="tw-btn rounded-2xl p-3 border-2 border-slate-700 bg-slate-800/60 hover:border-yellow-400/60 text-center cursor-pointer">
+          <div class="text-3xl mb-1">🚕</div>
+          <div class="font-black text-base text-amber-400">小黃計程車</div>
+          <div class="text-[11px] text-slate-300 mt-0.5 leading-snug">極速更高更穩重<br />霸氣巡航台一線</div>
+        </button>
+      </div>
+
+      <div class="bg-black/45 rounded-2xl p-3 mb-4 text-[11px] sm:text-xs text-slate-300 grid grid-cols-2 gap-2">
+        <div><span class="bg-slate-700 px-1.5 py-0.5 rounded font-bold text-white">WASD / 方向鍵</span> 駕駛</div>
+        <div><span class="bg-amber-500 px-1.5 py-0.5 rounded font-bold text-slate-950">空白鍵</span> 喇叭叭叭</div>
+        <div><span class="text-emerald-400 font-black">綠燈</span> 暢行無阻</div>
+        <div><span class="text-rose-400 font-black">紅燈</span> NPC 與玩家皆需停等</div>
+      </div>
+
+      <button id="startBtn" type="button" class="tw-btn w-full py-3.5 rounded-2xl bg-gradient-to-r from-red-600 via-amber-500 to-yellow-400 text-slate-950 font-black text-lg sm:text-xl shadow-[0_6px_0_#991b1b] cursor-pointer">
+        發動引擎，夜衝出發！
+      </button>
+    </div>
+  </div>
+
+  <!-- 遊戲結束畫面 -->
+  <div id="overScreen" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+    <div class="w-full max-w-sm bg-gradient-to-b from-slate-900 to-slate-950 rounded-3xl p-6 text-white border-2 border-rose-500 shadow-2xl text-center">
+      <div class="text-4xl mb-2">🚨</div>
+      <h2 class="text-2xl sm:text-3xl font-black text-rose-400 mb-1">夜衝中斷！</h2>
+      <p id="overReason" class="text-xs text-slate-300 mb-4">車輛碰撞過多，明天再戰！</p>
+
+      <div class="bg-black/45 rounded-2xl p-4 mb-5 space-y-2 text-sm">
+        <div class="flex justify-between">
+          <span class="text-slate-400">最終分數</span>
+          <span id="overScore" class="font-black text-yellow-400 text-lg tabular-nums">0</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">行駛距離</span>
+          <span id="overDist" class="font-black text-emerald-300 tabular-nums">0 m</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">最高紀錄</span>
+          <span id="overHigh" class="font-black text-amber-300 tabular-nums">0</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-400">紅燈罰單</span>
+          <span id="overTickets" class="font-black text-rose-400 tabular-nums">0 張</span>
+        </div>
+      </div>
+
+      <button id="restartBtn" type="button" class="tw-btn w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-500 text-slate-950 font-black text-lg shadow-[0_5px_0_#0f766e] cursor-pointer">
+        重新發動，再衝一趟！
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================
+      // 1. UI 綁定與安全音效 / 最高紀錄工具
+      // =========================================================
+      const canvas = document.getElementById('gameCanvas');
+      const hud = document.getElementById('hud');
+      const touchUI = document.getElementById('touchUI');
+      const startScreen = document.getElementById('startScreen');
+      const overScreen = document.getElementById('overScreen');
+      const flashOverlay = document.getElementById('flashOverlay');
+      const uiScore = document.getElementById('uiScore');
+      const uiDist = document.getElementById('uiDist');
+      const uiSpeed = document.getElementById('uiSpeed');
+      const uiHearts = document.getElementById('uiHearts');
+      const uiTicketsWrap = document.getElementById('uiTicketsWrap');
+      const uiTickets = document.getElementById('uiTickets');
+      const tlRed = document.getElementById('tlRed');
+      const tlYellow = document.getElementById('tlYellow');
+      const tlGreen = document.getElementById('tlGreen');
+      const uiLightLabel = document.getElementById('uiLightLabel');
+      const uiLightTimer = document.getElementById('uiLightTimer');
+      const toast = document.getElementById('toast');
+      const toastText = document.getElementById('toastText');
+      const startHighEl = document.getElementById('startHigh');
+
+      let toastTimerId = null;
+      function showToast(msg) {
+        if (!toast || !toastText) return;
+        toastText.textContent = msg;
+        toast.style.opacity = '1';
+        if (toastTimerId) clearTimeout(toastTimerId);
+        toastTimerId = setTimeout(function () {
+          toast.style.opacity = '0';
+        }, 1600);
+      }
+
+      const HIGH_KEY = 'tainan_3d_rush_highscore_v3';
+      let highScore = 0;
+      try {
+        highScore = Number(localStorage.getItem(HIGH_KEY) || 0) || 0;
+      } catch (e) {
+        highScore = 0;
+      }
+      if (startHighEl) startHighEl.textContent = String(highScore);
+
+      // 安全音效引擎 (Web Audio API)
+      const sfx = {
+        ctx: null,
+        muted: false,
+        init: function () {
+          try {
+            if (!this.ctx) {
+              const AudioCtx = window.AudioContext || window.webkitAudioContext;
+              if (AudioCtx) this.ctx = new AudioCtx();
+            }
+            if (this.ctx && this.ctx.state === 'suspended') {
+              this.ctx.resume().catch(function () {});
+            }
+          } catch (e) {}
+        },
+        beep: function (freq, dur, type, vol, endFreq) {
+          if (this.muted || !this.ctx) return;
+          try {
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = type || 'sine';
+            osc.frequency.setValueAtTime(freq, now);
+            if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+            gain.gain.setValueAtTime(vol || 0.08, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + dur);
+          } catch (e) {}
+        },
+        horn: function (isScooter) {
+          if (isScooter) {
+            this.beep(780, 0.09, 'sawtooth', 0.06);
+            setTimeout(() => this.beep(820, 0.11, 'sawtooth', 0.06), 110);
+          } else {
+            this.beep(390, 0.22, 'sawtooth', 0.06);
+            this.beep(490, 0.22, 'sawtooth', 0.06);
+          }
+        },
+        bonus: function () {
+          this.beep(659, 0.09, 'sine', 0.08);
+          setTimeout(() => this.beep(880, 0.09, 'sine', 0.08), 80);
+          setTimeout(() => this.beep(1174, 0.18, 'sine', 0.09), 160);
+        },
+        ticket: function () {
+          this.beep(1150, 0.09, 'square', 0.07, 580);
+          setTimeout(() => this.beep(780, 0.18, 'sawtooth', 0.07, 380), 100);
+        },
+        crash: function () {
+          this.beep(160, 0.25, 'sawtooth', 0.14, 38);
+          this.beep(95, 0.3, 'triangle', 0.12, 28);
+        }
+      };
+
+      // =========================================================
+      // 2. Three.js 鎖定高畫質渲染器與場景
+      // =========================================================
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x050814);
+      scene.fog = new THREE.FogExp2(0x070b1a, 0.0112);
+
+      const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 260);
+      camera.position.set(0, 4.35, 9.4);
+
+      const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.18;
+
+      scene.add(new THREE.HemisphereLight(0x5b7bb2, 0x161924, 0.92));
+      const moonLight = new THREE.DirectionalLight(0xc7d2fe, 0.85);
+      moonLight.position.set(-18, 36, 12);
+      scene.add(moonLight);
+      const cityRim = new THREE.DirectionalLight(0xf59e0b, 0.35);
+      cityRim.position.set(22, 14, -40);
+      scene.add(cityRim);
+
+      // 星空
+      const starGeo = new THREE.BufferGeometry();
+      const starCount = 420;
+      const starPos = new Float32Array(starCount * 3);
+      for (let i = 0; i < starCount; i++) {
+        starPos[i * 3] = (Math.random() - 0.5) * 240;
+        starPos[i * 3 + 1] = 28 + Math.random() * 85;
+        starPos[i * 3 + 2] = -70 - Math.random() * 140;
+      }
+      starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+      scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xe2e8f0, size: 0.48, transparent: true, opacity: 0.78 })));
+
+      // =========================================================
+      // 3. 程序化高解析貼圖
+      // =========================================================
+      const glowCache = {};
+      function createGlowSprite(rgba, scale) {
+        if (!glowCache[rgba]) {
+          const c = document.createElement('canvas');
+          c.width = 64;
+          c.height = 64;
+          const ctx = c.getContext('2d');
+          const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+          g.addColorStop(0, rgba);
+          g.addColorStop(0.42, rgba.replace(/[\d.]+\)$/, '0.35)'));
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, 64, 64);
+          glowCache[rgba] = new THREE.CanvasTexture(c);
+        }
+        const mat = new THREE.SpriteMaterial({
+          map: glowCache[rgba],
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const sp = new THREE.Sprite(mat);
+        sp.scale.set(scale, scale, 1);
+        return sp;
+      }
+
+      function createPlateTexture(text, bg, fg) {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 64;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = bg || '#f8fafc';
+        ctx.fillRect(0, 0, 128, 64);
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 124, 60);
+        ctx.fillStyle = fg || '#0f172a';
+        ctx.font = '900 28px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 64, 34);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function createSignTexture(text, bg, fg) {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 384;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, 128, 384);
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(6, 6, 116, 372);
+        ctx.fillStyle = fg;
+        ctx.font = '900 56px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const chars = text.split('');
+        const step = Math.min(72, 300 / Math.max(1, chars.length));
+        const startY = 192 - ((chars.length - 1) * step) / 2;
+        for (let i = 0; i < chars.length; i++) {
+          ctx.fillText(chars[i], 64, startY + i * step);
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      function createRoadSignTexture(text) {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 96;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#15803d';
+        ctx.fillRect(0, 0, 256, 96);
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(6, 6, 244, 84);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 44px "Noto San
